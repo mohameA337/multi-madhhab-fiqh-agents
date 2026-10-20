@@ -1,0 +1,48 @@
+# Allow-list: ignore everything, then re-include only what is published.
+# The source books (al-Zuhayli and the classical texts) are copyrighted and
+# every file derived from them (chunks, master set, finetune files, FAISS
+# indices) stays local. See README → "Data".
+/*
+!/.gitignore
+!/.env.example
+!/README.md
+!/pyproject.toml
+
+# Code
+!/src/
+/src/try.py
+!/build_notebook.py
+!/build_notebook_phase2.py
+!/eva.py
+
+# Notebooks
+!/phase1_comparative.ipynb
+!/phase2_comparative.ipynb
+!/chatcot.ipynb
+!/colab_finetune.ipynb
+!/colab_system.ipynb
+
+# Paper and figures
+!/paper_ieee.tex
+!/pipline.png
+!/chart.png
+!/chart_judge.png
+!/chart_struct.png
+
+# Data: evaluation set, results and a small schema sample only
+!/Data/
+/Data/*
+!/Data/eval_common_10.jsonl
+!/Data/phase2_results.json
+!/Data/phase2_ablation.png
+!/Data/master/
+/Data/master/*
+!/Data/master/sample_records.jsonl
+
+# Never commit
+.env
+*.key
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/

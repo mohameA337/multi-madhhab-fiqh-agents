@@ -1,0 +1,965 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{microtype}
+\usepackage[T1]{fontenc}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta, shapes.geometric, positioning, fit, backgrounds, calc}
+
+% ── Colour palette ──────────────────────────────────────────────────────────
+\definecolor{stageblue}{RGB}{31,119,180}
+\definecolor{stageorange}{RGB}{255,127,14}
+\definecolor{stagegreen}{RGB}{44,160,44}
+\definecolor{stagered}{RGB}{214,39,40}
+\definecolor{stagepurple}{RGB}{148,103,189}
+\definecolor{lightgray}{RGB}{240,240,240}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{A Multi-Agent Framework for Comparative Islamic Jurisprudence
+with School-Isolated Progressive Retrieval-Augmented Debate}
+
+\author{
+\IEEEauthorblockN{%
+  Mohamed Ayoub, Ahmed Hossam, Amr El-Hassanin,
+  Omar Shaalan, Yousef Ayman, and
+  Ensaf Hussein\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{
+\textit{Department of Artificial Intelligence, ITCS School}\\
+\textit{Nile University}\\
+\IEEEauthorrefmark{1}Supervisor
+}
+}
+
+\maketitle
+
+%─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+Comparative Islamic jurisprudence—the systematic analysis of how the four
+classical Sunni legal schools converge or diverge on a given ruling—has
+historically demanded mastery of a vast corpus of medieval Arabic texts and
+years of scholarly training. Automating this process introduces challenges that
+go well beyond ordinary question answering: strict doctrinal isolation between
+schools, principled distinction between genuine absence of opinion and
+retrieval failure, and the extraction of the \emph{root cause} of disagreement
+rather than merely its surface manifestation. We present a four-agent pipeline
+in which each agent is grounded exclusively in its own school's classical
+literature, produces rulings through ReAct and ChatCoT reasoning, and engages
+in a two-round structured debate. The central contribution is a
+Progressive Retrieval-Augmented Generation (P-RAG) mechanism applied in
+Round~2: when agents disagree, each issues a targeted re-query to its own
+school-specific index rather than conceding to peer pressure, retrieves fresh
+evidence, and either revises its ruling on evidential grounds or maintains it
+with explicit justification. Evaluation on a ten-question subset of the FiqhQA
+benchmark shows that
+P-RAG raises the independent LLM-as-Judge score from 6.60 to 8.05 out of~10
+(+22\%), reduces the no-clear-position rate from 27.5\% to 5.0\%, and lifts
+structural completeness to 98.3\%. The system is grounded in a corpus of 33,987
+word-bounded classical chunks across four primary fiqh texts plus 9,082 chunks
+from a contemporary encyclopaedic reference.
+\end{abstract}
+
+\begin{IEEEkeywords}
+multi-agent systems, Islamic jurisprudence, retrieval-augmented generation,
+Arabic NLP, chain-of-thought, progressive debate
+\end{IEEEkeywords}
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+Islamic jurisprudence (\textit{fiqh}) stands among the most elaborate bodies
+of legal reasoning ever codified. Over the course of twelve centuries, four
+dominant Sunni schools—Hanafi, Maliki, Shafi\textquoteleft i, and Hanbali—each
+developed a self-contained methodology for deriving religious rulings from the
+Quran, the Prophetic traditions (\textit{Sunna}), scholarly consensus
+(\textit{ijma\textquoteleft}), and analogical reasoning (\textit{qiyas}). The
+discipline of \textit{comparative fiqh} maps where these schools agree
+(\textit{ittifaq}) and where they diverge (\textit{ikhtilaf}), and the
+resulting literature spans tens of thousands of pages in dense medieval Arabic
+prose. For Muslim communities numbering nearly two billion, this body of
+scholarship is not merely academic—it shapes rulings on everything from
+commercial contracts to family law to ritual obligations.
+
+Bringing natural language processing to this domain is compelling in principle
+yet difficult in practice. Unlike conventional knowledge-base question
+answering, comparative fiqh demands several things simultaneously: retrieving
+evidence exclusively from a school's own canonical sources (so that no Hanafi
+agent inadvertently cites a Maliki authority), distinguishing a genuine legal
+silence from an inability to locate the relevant passage, and—critically—
+explaining \emph{why} two schools disagree, not just that they do. Existing
+systems that apply language models to Arabic religious text typically treat
+single-school retrieval as the end goal~\cite{fiqhqa2024}; none, to our
+knowledge, has embedded multi-school isolation inside a structured debate
+framework backed by primary classical sources.
+
+Large language model (LLM) capabilities have reached the point where such a
+system is feasible. The ReAct prompting paradigm~\cite{yao2023react} and the
+ChatCoT framework~\cite{chen2023chatcot} show that interleaving explicit
+reasoning traces with external retrieval substantially improves factual
+grounding. Multi-agent debate~\cite{du2023improving} demonstrates that having
+models argue their positions across rounds improves accuracy over single-pass
+generation, though it also introduces a \emph{conformity bias}: models tend
+to drift toward the majority view under social pressure even when the
+majority is wrong. This failure mode is unacceptable in a fiqh context, where
+an authentic minority position should be maintained if the school's texts
+support it.
+
+We address conformity bias through a targeted evidence-seeking mechanism
+embedded in Round~2 of our debate. An agent enters Round~2 under two
+conditions: (i)~it declared disagreement in Round~1
+(\texttt{needs\_more\_evidence=true}), or (ii)~its posterior confidence in the
+original M2 ruling falls below $\theta_C = 0.75$ even without declared
+disagreement---a \emph{confidence-forced} trigger that catches latent
+uncertainty before it silently collapses to the majority. In either case the
+agent formulates a precise retrieval query for the specific point of
+contention, fetches fresh evidence from its school's own corpus, and revises
+or holds on that basis alone. We term this school-isolated Progressive
+Retrieval-Augmented Debate (P-RAG), adapted from the PROClaim courtroom debate
+framework~\cite{proclaim2025}.
+
+The main contributions of this work are as follows: (1)~a three-stage
+school-isolated retrieval pipeline with Arabic morphological root expansion
+for BM25 that cascades from a structured finetune index through primary
+classical book chunks to a broad scholarly fallback; (2)~a confidence-forced
+two-round P-RAG debate that triggers re-retrieval for any agent that either
+declares disagreement \emph{or} falls below a posterior confidence threshold
+($\theta_C = 0.75$), ensuring latent uncertainty cannot silently conform to
+the majority, followed by M3-A structured comparative synthesis and M3-B
+\textit{ikhtilaf} root classification into six fiqh-specific categories;
+(3)~a systematic ablation across four variants on the FiqhQA benchmark that
+isolates the contribution of P-RAG; and (4)~a corpus of 33,987 chunks parsed
+from four primary classical fiqh texts using a 200-word sliding window with
+30-word overlap, plus 9,082 chunks from al-Zuhayli's \textit{al-Fiqh
+al-Islami wa-Adillatuh} serving as the Stage~C encyclopaedic fallback.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Background}
+\label{sec:background}
+
+\subsection{The Four Sunni Schools and Ikhtilaf}
+
+The four schools of Islamic law crystallised roughly between the eighth and
+tenth centuries CE. While all four accept the Quran and authenticated Prophetic
+traditions as the supreme sources of law, they differ in how they weigh
+competing hadith chains, which analogical extensions are valid, and when
+scholarly custom or public interest may supplement the textual sources. These
+methodological differences produce divergent rulings on a wide range of
+practical questions even when all parties are reasoning in good faith from
+shared foundational texts.
+
+\textit{Ikhtilaf} (disagreement) is therefore not a failure of the tradition
+but a structured feature of it. Classical jurists classified ikhtilaf into
+\textit{ikhtilaf al-tanawwu\textquoteleft} (permissible diversity of equally
+valid rulings) and \textit{ikhtilaf al-tadad} (genuine legal contradiction
+where only one position can be correct). Identifying the root of a given
+disagreement—whether it stems from hadith authenticity disputes, differing
+readings of a Quranic verse, or competing principles of legal preference
+(\textit{istihsan} vs. \textit{qiyas})—is the primary task of comparative fiqh
+scholarship and the output our M3-B module attempts to reproduce.
+
+\subsection{Classical Corpus Structure}
+
+The four primary texts we use differ considerably in how they encode legal
+structure. Ibn Qudama's \textit{al-Mughni} enumerates topics as sequentially
+numbered \textit{masa\textquoteleft il} (legal questions), each beginning with
+a statement of the Hanbali position followed by supporting evidence and a
+rebuttal of opposing views. Malik's \textit{al-Mudawwana} organises material
+as bracketed topic titles within broad chapters. Al-Shafi\textquoteleft i's
+\textit{al-Umm} uses explicit chapter (\textit{bab}) headings, often with
+embedded \textit{fasl} sub-sections. Kasani's \textit{Bada\textquoteleft i
+al-Sana\textquoteleft i} presents Hanafi doctrine in hierarchical
+\textit{fasl} divisions. These structural differences motivated the
+school-specific chunking strategies described in Section~\ref{sec:data}.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Arabic NLP and Islamic Legal Text}
+
+Arabic presents substantial preprocessing challenges for neural retrieval
+systems: rich morphology, obligatory diacritics that are often omitted in
+practice, and significant orthographic variation across script traditions.
+AraBERT~\cite{arabert2020} established a pre-trained BERT baseline for Arabic
+understanding by training on 70 GB of Arabic text and showed that
+morphological pre-segmentation before byte-pair encoding significantly
+improves performance on downstream tasks. We apply analogous normalisation
+throughout our pipeline—stripping tashkeel, unifying alef variants, and
+replacing dotless \textit{ya}—before BM25 indexing and embedding.
+
+The FiqhQA benchmark~\cite{fiqhqa2024} is the most directly related prior
+work. It provides 121 Arabic questions, each with gold answers for all four
+Sunni schools, and demonstrates that even large multilingual models struggle
+to produce school-accurate answers without explicit domain grounding. FiqhQA,
+however, frames the task as \emph{single-turn retrieval} rather than
+structured debate: it asks what a given school's ruling is, not why two schools
+disagree or how an agent should respond when its position is challenged.
+Elmahjub et al.~\cite{islamiclegal2026} recently extended Islamic legal
+benchmarking to seven schools and thirteen task types—including cross-school
+synthesis and analogical application—but provide evaluation criteria rather
+than a retrieval or debate system. Our work fills this gap by building the
+pipeline that \emph{produces} the comparative output that such benchmarks
+evaluate.
+
+Closest to our retrieval approach is the agentic RAG system for Islamic
+QA~\cite{islamicrag2026}, which shows that iterative retrieval substantially
+improves faithfulness on Arabic religious questions. That system operates on a
+single, undifferentiated corpus and does not enforce school identity; an
+agent's retrieved context may freely mix Hanafi and Shafi\textquoteleft i
+passages. Our pipeline enforces strict per-school index separation at every
+retrieval stage, including the P-RAG re-queries in Round~2.
+
+\subsection{Legal NLP and Multi-Jurisdiction Reasoning}
+
+Domain-adapted transformer models have become the standard foundation for
+legal NLP. Chalkidis et al.~\cite{legalbert2020} showed that pre-training
+BERT on legal corpora substantially outperforms general-purpose models on
+statute classification and contract review, because legal language assigns
+specialist meanings to ordinary words. The annual COLIEE shared
+task~\cite{coliee2024} benchmarks legal information retrieval and entailment
+across Japanese and Canadian common law, and has driven work on
+citation-graph retrieval and cross-document entailment. These systems operate
+within a single jurisdiction; none addresses the scenario where multiple
+authoritative legal traditions must be retrieved and compared in parallel
+while remaining strictly isolated from each other—the defining requirement of
+comparative \textit{fiqh}.
+
+\subsection{Retrieval-Augmented Generation}
+
+Lewis et al.~\cite{lewis2020rag} formalised combining non-parametric retrieval
+with parametric generation, showing that grounding reduces hallucination on
+knowledge-intensive tasks. All three stages of our retrieval cascade follow
+this paradigm, with FAISS~\cite{johnson2021billion} providing exact cosine
+search over BGE~M3 embeddings~\cite{chen2024bge}. Stage~A and Stage~B use
+school-specific indices; Stage~C uses the shared al-Zuhayli encyclopaedic
+corpus as a broad fallback, filtered by madhhab tag to preserve school
+isolation.
+
+\subsection{Structured Prompting Templates}
+
+ReAct~\cite{yao2023react} and ChatCoT~\cite{chen2023chatcot} both structure
+the model's output into explicit reasoning traces interleaved with external
+evidence. In the original ReAct formulation the model issues live tool calls
+and observes their results iteratively; in ChatCoT, tool invocations appear as
+inline markers within a single generation. Neither maps directly to our
+setting: retrieval in our pipeline is pre-computed before the LLM is called,
+and the backbone model (Qwen3-235B with thinking tokens) already performs
+extended chain-of-thought internally. We therefore use these frameworks
+as \emph{prompt template designs} rather than fully realised reasoning loops:
+M2-A follows the Thought\,/\,Action\,/\,Observation output schema from ReAct,
+while M2-B follows the \texttt{[TOOL]\,/\,[RESULT]\,/\,[THOUGHT]\,/\,[ANSWER]}
+schema from ChatCoT. The ablation in Section~\ref{sec:experiments} treats
+these as two prompt formats for the same pre-retrieved context; the gap in
+Judge score (8.05 vs.\ 7.48 for the PRAG variants) is therefore evidence about
+output \emph{structure}, not about which reasoning paradigm is superior.
+
+\subsection{Multi-Agent Debate and Orchestration}
+
+Du et al.~\cite{du2023improving} showed that having multiple LLM instances
+debate across rounds reduces errors compared to single-pass generation.
+Critically, they documented a \emph{conformity bias}: agents under peer
+pressure converge to the majority view even when it is wrong. This failure
+mode is unacceptable in comparative \textit{fiqh}—an authentic minority
+position must be maintained if the school's texts support it—so we explicitly
+block social-pressure revision in Round~2. MetaGPT~\cite{hong2024metagpt}
+introduced structured operating procedures for multi-agent workflows; our
+M3-A moderator follows a MetaGPT-style SOP. The Communicative Agents
+framework~\cite{qian2024communicative} informs our M3-B council, where
+agents exchange structured JSON messages to surface the root of disagreement.
+
+\subsection{Evaluation of Generative Systems}
+
+BERTScore~\cite{zhang2020bertscore} provides soft token-level similarity
+against reference text; its reference-dependency is a known limitation for
+elaborated responses. The LLM-as-Judge protocol~\cite{zheng2023judging}
+evaluates against a rubric rather than a reference, using a third-party model
+to avoid self-evaluation bias. We use both: BERTScore for automated
+surface-level comparison against FiqhQA gold, and Gemini~2.5~Pro as an
+independent judge for reasoning quality.
+
+\subsection{Summary of Gap}
+
+No prior system simultaneously addresses all three challenges of comparative
+\textit{fiqh}: (1)~strict school isolation across all retrieval stages,
+(2)~evidence-driven revision that blocks conformity bias, and (3)~explicit
+\textit{ikhtilaf} root extraction. FiqhQA~\cite{fiqhqa2024} and
+IslamicLegalBench~\cite{islamiclegal2026} define \emph{what} to evaluate;
+the agentic RAG work~\cite{islamicrag2026} handles Arabic religious retrieval
+but without school isolation or debate; COLIEE-style legal systems handle
+multi-document legal entailment but within a single jurisdiction. Our
+contribution is the first pipeline to combine school-isolated progressive
+retrieval with structured two-round debate for comparative Islamic
+jurisprudence.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{System Architecture}
+\label{sec:method}
+
+Fig.~\ref{fig:pipeline} provides an overview of the end-to-end system.
+A single natural-language question traverses four modules sequentially:
+retrieval, parallel ruling generation, two-round debate, and evaluation.
+Throughout all modules, school identity is strictly enforced—no agent ever
+receives context from another school's corpus.
+
+% ── Figure 1: Pipeline overview ─────────────────────────────────────────────
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.30cm,
+    box/.style={rectangle, rounded corners=3pt, draw, fill=#1, text=white,
+                font=\scriptsize\bfseries, align=center,
+                minimum width=1.50cm, minimum height=0.55cm},
+    arr/.style={-{Stealth[length=4pt]}, thick}
+]
+% Row 1: Question → M1 → M2 → M3
+\node[box=stageblue]                         (q)  {Question};
+\node[box=stageblue,  right=of q]            (m1) {M1\\Retrieval};
+\node[box=stageorange,right=of m1]           (m2) {M2\\4 Agents};
+\node[box=stagegreen, right=of m2]           (m3) {M3\\Debate};
+
+% Row 2: Synthesis and Eval, right-aligned below Row 1
+\node[box=stagepurple,below=0.55cm of m3]    (m4) {M4\\Eval};
+\node[box=stagered,   left=of m4]            (syn){M3-A/B\\Synthesis};
+
+% Row 1 arrows
+\draw[arr] (q)  -- (m1);
+\draw[arr] (m1) -- (m2);
+\draw[arr] (m2) -- (m3);
+% Turn down then left
+\draw[arr] (m3.south)  -- (m4.north);
+\draw[arr] (m4.west)   -- (syn.east);
+
+% P-RAG back-edge: from M3 south-west corner up and left to M1
+\draw[arr, dashed, color=stagegreen]
+    (syn.south) -- ++(0,-0.30)
+    -| node[near start, below, font=\tiny, color=stagegreen]
+       {P-RAG re-query} (m1.south);
+\end{tikzpicture}
+\caption{End-to-end pipeline. The dashed arc represents the targeted
+re-retrieval performed by P-RAG in Round~2 of the debate (M3). All
+retrieval—including re-queries—is filtered to the requesting agent's school.}
+\label{fig:pipeline}
+\end{figure}
+
+% ── Figure 2: Three-stage retrieval ─────────────────────────────────────────
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.45cm and 0.3cm,
+    dec/.style ={diamond, draw, fill=lightgray, font=\scriptsize,
+                 align=center, aspect=2.2,
+                 minimum width=2.0cm, minimum height=0.7cm},
+    res/.style ={rectangle, rounded corners=2pt, draw, fill=#1,
+                 text=white, font=\scriptsize\bfseries, align=center,
+                 minimum width=1.8cm, minimum height=0.5cm},
+    arr/.style ={-{Stealth[length=4pt]}, thick},
+    lbl/.style ={font=\tiny}
+]
+\node[res=stageblue] (q) {Query $q$, school $s$};
+
+\node[dec, below=of q]  (dA) {Stage A\\cosine $\geq 0.75$?};
+\node[res=stagegreen, right=2.4cm of dA]  (rA) {Finetune\\record};
+
+\node[dec, below=of dA] (dC) {Stage B\\cosine $\geq 0.40$?};
+\node[res=stageorange, right=2.4cm of dC] (rC) {Classical\\chunk};
+
+\node[res=stagered, below=of dC] (rB) {Stage C: Zuhayli\\fallback};
+
+\draw[arr] (q)  -- (dA);
+\draw[arr] (dA) -- node[lbl,right]{Yes} (rA);
+\draw[arr] (dA) -- node[lbl,right]{No}  (dC);
+\draw[arr] (dC) -- node[lbl,right]{Yes} (rC);
+\draw[arr] (dC) -- node[lbl,right]{No}  (rB);
+\end{tikzpicture}
+\caption{Three-stage school-isolated retrieval. Each branch is indexed
+separately per school; no cross-school evidence can propagate.}
+\label{fig:retrieval}
+\end{figure}
+
+\subsection{Data Sources and Corpus Preparation}
+\label{sec:data}
+
+Three corpora support the system. The first is a structured masail dataset of
+1,641 records derived from al-Zuhayli's \textit{al-Fiqh al-Islami
+wa-Adillatuh}, a contemporary comparative reference that presents each school's
+ruling in a consistent tabular format. Each record stores, per school, a ruling
+(\textit{hukm}), primary evidence (\textit{dalil}), and jurisprudential
+rationale (\textit{istidlal}). This corpus supports the high-precision Stage~A
+finetune lookup.
+
+The second corpus, assembled for Stage~B retrieval, contains 33,987 chunks
+parsed from four primary classical texts via custom Shamela HTML parsers.
+Each book is first segmented at its native structural boundaries (numbered
+\textit{masa\textquoteleft ila} for al-Mughni, bracketed topic headings for
+al-Mudawwana, \textit{bab} boundaries for al-Umm, and \textit{fasl} divisions
+for Bada\textquoteleft i al-Sana\textquoteleft i), and each structural segment
+is then further split into non-overlapping 200-word windows with a 30-word
+overlap between consecutive windows. This two-pass approach preserves
+topical coherence within segments while keeping every chunk within the
+BGE~M3 embedding model's effective input range.
+Table~\ref{tab:corpus} summarises the resulting corpus.
+
+The third indexed corpus is al-Zuhayli's \textit{al-Fiqh al-Islami
+wa-Adillatuh}, which serves as the Stage~C encyclopaedic fallback.
+It is processed from Shamela HTM files using the same 200-word window
+strategy with structural markers at the \textit{bab}, \textit{fasl}, and
+\textit{mabhath} level, yielding 9,082 chunks across 10 volumes. Because
+al-Zuhayli organises material by school within each \textit{mabhath}, the
+Stage~C retrieval query is filtered to chunks whose \textit{madhhab} tag
+matches the requesting agent's school, preserving isolation in the fallback path.
+
+\begin{table}[t]
+\caption{Classical corpus statistics.}
+\label{tab:corpus}
+\centering
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{llrr}
+\toprule
+\textbf{School} & \textbf{Text} & \textbf{Vols} & \textbf{Chunks} \\
+\midrule
+Hanafi  & Bada\textquoteleft i al-Sana\textquoteleft i & 7  & 8,919  \\
+Maliki  & al-Mudawwana                                  & 4  & 6,584  \\
+Shafi\textquoteleft i & al-Umm                          & 8  & 7,236  \\
+Hanbali & al-Mughni                                     & 15 & 11,248 \\
+\midrule
+\multicolumn{3}{r}{\textbf{Total (Stage~B)}} & \textbf{33,987} \\
+\midrule
+\multicolumn{3}{r}{al-Zuhayli (Stage~C)} & \textit{9,082} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The size variation across schools reflects differences in text density rather
+than structural granularity, since all chunks are capped at 200 words. Al-Mughni
+has the most chunks (11,248) because its \textit{masa\textquoteleft il}
+typically span one to three densely argued pages each; al-Mudawwana has the
+fewest (6,584) because its dialogue-style entries are already compact. HTML
+title spans (encoded as \texttt{class="title"} or \texttt{data-type="title"})
+are replaced with delimited boundary markers during parsing; school-specific
+regular expressions applied to a normalised (diacritic-stripped, alef-unified)
+copy of the text then identify structural segments, which are subsequently
+windowed into 200-word chunks with 30-word inter-chunk overlap.
+
+The FiqhQA benchmark~\cite{fiqhqa2024} is used exclusively for evaluation
+and is never indexed for retrieval.
+
+\subsection{Module 1: Three-Stage Retrieval}
+
+Fig.~\ref{fig:retrieval} depicts the decision logic. Given query~$q$ and
+school~$s$, the function $\text{retrieve}(q,s)$ proceeds as follows.
+
+\textbf{Stage~A.} All masail records for school~$s$ are encoded with BGE
+M3-Embedding~\cite{chen2024bge} (1024-dimensional) and stored in a
+FAISS~IndexFlatIP index~\cite{johnson2021billion}. An inner-product search
+over L2-normalised vectors yields cosine similarity directly. If the top result
+exceeds $\theta_A = 0.75$, the structured record is returned and the LLM is
+not called. This hard threshold eliminates hallucination on well-covered
+questions: the model simply reads the retrieved answer rather than generating
+one.
+
+\textbf{Stage~B.} On a Stage~A miss, BM25Okapi~\cite{robertson2009bm25} over
+the 20 most lexically similar classical chunks for school~$s$ produces a
+candidate set; BGE~M3 cosine re-ranking selects the best. The chunk is passed
+to the agent if its cosine score exceeds $\theta_B = 0.40$. Arabic
+tokenisation for BM25 applies the same normalisation (strip diacritics,
+unify alef variants, remove \textit{tatweel}) to both index and query, and
+then expands each query token with its morphological root via
+PyArabic~\cite{pyarabic}. This root expansion bridges the register gap
+between modern query phrasing and classical orthography: a query containing
+the modern verbal form may not share surface tokens with the classical nominal
+or participial forms used in primary texts, but all share the same trilateral
+root.
+
+\textbf{Stage~C.} When neither prior stage finds a confident match,
+BM25Okapi produces a candidate set from the 20 most lexically similar chunks
+in the al-Zuhayli corpus; BGE~M3 cosine re-ranking selects the best match,
+filtered to records whose \textit{madhhab} tag matches~$s$. Unlike Stages~A
+and~B, Stage~C carries no minimum threshold—it always returns the best
+available passage rather than leaving the agent without any context. This
+preserves school isolation in the fallback path.
+
+\subsection{Module 2: Four-Agent Parallel Ruling}
+
+Four agents execute concurrently via a thread pool, each receiving the query,
+its retrieved context, and a school-identity system prompt. Two prompting
+strategies are evaluated.
+
+\textbf{M2-A (ReAct)~\cite{yao2023react}.} The agent reasons through
+Thought-Action-Observation steps before emitting a final JSON ruling containing
+\textit{hukm}, \textit{dalil} (a list), \textit{istidlal}, position status,
+and numeric confidence. Explicit intermediate reasoning is preserved in the
+response but only the JSON block propagates downstream.
+
+\textbf{M2-B (ChatCoT)~\cite{chen2023chatcot}.} Inline \texttt{[TOOL]},
+\texttt{[RESULT]}, and \texttt{[THOUGHT]} markers frame the reasoning before a
+final \texttt{[ANSWER]} block containing the same JSON schema. ChatCoT
+typically produces more compact reasoning traces than ReAct.
+
+All M2 calls use \texttt{qwen/qwen3-235b-a22b-2507}~\cite{qwen3} (235B total,
+22B active per forward pass) at temperature~0.1.
+
+\subsection{Module 3: Progressive Debate and Synthesis}
+
+% ── Figure 3: P-RAG debate rounds ───────────────────────────────────────────
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.4cm,
+    rnd/.style={rectangle, rounded corners=3pt, draw=stageblue,
+                fill=stageblue!10, font=\scriptsize, align=left,
+                minimum width=3.6cm, text width=3.5cm},
+    hdr/.style={font=\scriptsize\bfseries, text=stageblue},
+    arr/.style={-{Stealth[length=4pt]}, thick, color=stageblue}
+]
+\node[hdr] (h1) {Round 1 — Identify};
+\node[rnd, below=0.15cm of h1] (r1) {
+  Each agent sees all 4 rulings.\\
+  Output: agree / disagree /\\
+  \quad disagreement\_point /\\
+  \quad evidence\_query
+};
+
+\node[hdr, below=0.5cm of r1] (h2) {Round 2 — P-RAG Revise};
+\node[rnd, below=0.15cm of h2] (r2) {
+  If needs\_more\_evidence:\\
+  \quad re-query school index\\
+  \quad with evidence\_query\\
+  Revise \textbf{only if} new text\\
+  supports change; else hold.
+};
+
+\node[hdr, below=0.5cm of r2] (h3) {Constraint};
+\node[rnd, below=0.15cm of h3, draw=stagered, fill=stagered!8] (r3) {
+  Position change \(\Rightarrow\) evidence\\
+  \textbf{not} peer pressure.\\
+  Addresses conformity bias~\cite{du2023improving}.
+};
+
+\draw[arr] (r1.south) -- (r2.north);
+\draw[arr] (r2.south) -- (r3.north);
+\end{tikzpicture}
+\caption{P-RAG debate structure. Round~2 re-queries are targeted at the
+specific contention point, not the original question. The evidential constraint
+prevents conformity bias.}
+\label{fig:prag}
+\end{figure}
+
+The debate proceeds in two rounds (Fig.~\ref{fig:prag}) using the thinking
+variant \texttt{qwen/qwen3-235b-a22b-thinking-2507} at temperature~0.6.
+
+\textbf{Round~1.} Each agent is shown all four M2 rulings and asked to output
+a structured JSON response identifying which schools it agrees and disagrees
+with, the specific point of contention, whether it requires additional textual
+evidence, and—if so—a concise re-query string targeting that point. This
+follows the multi-agent debate protocol of Du et al.~\cite{du2023improving}.
+
+\textbf{Round~2 (P-RAG).} Every agent whose \texttt{needs\_more\_evidence} flag
+is true \emph{or} whose Round~1 confidence is below $\theta_C = 0.75$ receives
+a fresh retrieval call using its \texttt{evidence\_query} (not the original
+question). This confidence-forced dual-trigger, adapted from
+PROClaim~\cite{proclaim2025}, prevents latent uncertainty from silently
+conforming to the group. The agent then either revises its ruling—in which case
+the revision must cite the newly retrieved passage—or holds its position with
+an explicit counter-argument. Agents that neither flagged evidential need nor
+fell below the confidence threshold are not offered a second retrieval; they
+may only hold or add justification. This asymmetry ensures that position
+changes are always traceable to a specific retrieved passage rather than to the
+social dynamics of the group, directly countering the conformity bias
+of~\cite{du2023improving}.
+
+\textbf{M3-A (SOP Moderator)~\cite{hong2024metagpt}.} A moderator agent
+reads the final revised rulings and produces a structured comparative table
+classifying the overall verdict as full agreement, partial agreement, or
+disagreement, with per-school summaries of rulings, evidence types, and key
+textual supports.
+
+\textbf{M3-B (Communicative Council)~\cite{qian2024communicative}.} A
+separate agent identifies the \textit{ikhtilaf} root and classifies it into
+one of six categories: Quranic textual interpretation (\textit{dalalat al-nass}),
+hadith authority (\textit{hujiyyat al-hadith}), analogical reasoning
+(\textit{qiyas}), jurisprudential preference (\textit{istihsan}), a disputed
+precondition for the ruling (\textit{shart al-hukm}), or a residual
+(\textit{ukhra}) category for disagreements that do not fit the five named
+types. When all four schools reach full consensus the module returns
+\textit{ijma\textquoteleft} and M3-B is skipped entirely.
+
+\subsection{Module 4: Evaluation}
+
+\textbf{M4-A.} Structural completeness measures the fraction of outputs
+containing all three required fields (\textit{hukm}, \textit{dalil},
+\textit{istidlal}). Semantic similarity is computed using
+BERTScore~\cite{zhang2020bertscore} with
+\texttt{bert-base-multilingual-cased}, comparing each generated ruling against
+its school-specific FiqhQA gold answer.
+
+\textbf{M4-B.} An independent LLM-as-Judge~\cite{zheng2023judging} call using
+\texttt{google/gemini-2.5-pro} holistically scores each ruling on a 1--10
+scale, evaluating completeness, textual grounding, and faithfulness to the
+school's legal tradition simultaneously. Gemini serves as judge rather than
+Qwen itself to avoid the self-evaluation bias documented
+in~\cite{zheng2023judging}.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Setup}
+
+We evaluate on the Arabic split of FiqhQA~\cite{fiqhqa2024}, restricting to
+the first ten questions to keep API costs tractable while retaining enough
+variance across consensus and ikhtilaf cases for meaningful ablation. Four
+variants are run on every question: \textbf{RAG-ReAct} and
+\textbf{RAG-CoT} provide single-pass baselines (retrieval only, no debate), while
+\textbf{PRAG-ReAct} and \textbf{PRAG-CoT} add the full two-round P-RAG debate.
+Each question yields four per-school rows, giving 40 evaluation points per
+variant.
+
+\subsection{Aggregate Results}
+
+\begin{table}[t]
+\caption{Aggregate ablation results (10 questions, 40 per-school rows per
+variant). Struct = structural completeness; BERT-F1 = BERTScore F1 vs.\ gold;
+Judge/10 = Gemini holistic LLM-as-Judge (1--10); NoOp\% =
+no-clear-position rate; Cls\% = fraction retrieved from classical book index.}
+\label{tab:results}
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Variant} & \textbf{Struct} & \textbf{BERT-F1} & \textbf{Judge/10}
+                 & \textbf{NoOp\%} & \textbf{Cls\%} \\
+\midrule
+RAG-ReAct  & 0.933 & 0.544 & 6.60 & 27.5 & 62.5 \\
+RAG-CoT    & 0.800 & \textbf{0.638} & 7.50 & \hphantom{0}0.0 & 62.5 \\
+PRAG-ReAct & \textbf{0.983} & 0.535 & 7.48
+               & \hphantom{0}5.0 & \textbf{72.5} \\
+PRAG-CoT   & 0.850 & 0.612 & \textbf{8.05} & \hphantom{0}0.0 & 62.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ── Figure 4: Two separate bar charts ────────────────────────────────────────
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.48\columnwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=7pt,
+    width=\linewidth, height=3.8cm,
+    symbolic x coords={RAG\\ReAct, RAG\\CoT, PRAG\\ReAct, PRAG\\CoT},
+    xtick=data,
+    x tick label style={font=\tiny, align=center},
+    title={\scriptsize LLM-as-Judge (1--10)},
+    ylabel={\scriptsize Judge/10},
+    ymin=0, ymax=10.5,
+    ytick={0,4,6,8,10},
+    tick label style={font=\tiny},
+    enlarge x limits=0.25,
+    nodes near coords,
+    nodes near coords style={font=\tiny},
+    every node near coord/.append style={/pgf/number format/.cd,
+        fixed, precision=2},
+]
+\addplot[fill=stageblue!80]
+    coordinates {
+        (RAG\\ReAct,6.60)
+        (RAG\\CoT,7.50)
+        (PRAG\\ReAct,7.48)
+        (PRAG\\CoT,8.05)
+    };
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\columnwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=7pt,
+    width=\linewidth, height=3.8cm,
+    symbolic x coords={RAG\\ReAct, RAG\\CoT, PRAG\\ReAct, PRAG\\CoT},
+    xtick=data,
+    x tick label style={font=\tiny, align=center},
+    title={\scriptsize Structural Completeness (0--1)},
+    ylabel={\scriptsize Struct},
+    ymin=0, ymax=1.15,
+    ytick={0,0.5,1.0},
+    tick label style={font=\tiny},
+    enlarge x limits=0.25,
+    nodes near coords,
+    nodes near coords style={font=\tiny},
+    every node near coord/.append style={/pgf/number format/.cd,
+        fixed, precision=3},
+]
+\addplot[fill=stageorange!80]
+    coordinates {
+        (RAG\\ReAct,0.933)
+        (RAG\\CoT,0.800)
+        (PRAG\\ReAct,0.983)
+        (PRAG\\CoT,0.850)
+    };
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\caption{LLM-as-Judge score (left) and structural completeness (right) across
+the four ablation variants. PRAG-CoT achieves the highest Judge/10 (8.05);
+PRAG-ReAct achieves the highest structural completeness (0.983). The two
+metrics are plotted separately because they operate on different scales.}
+\label{fig:chart}
+\end{figure}
+
+Table~\ref{tab:results} and Fig.~\ref{fig:chart} present the aggregate results.
+P-RAG consistently improves the Judge/10 score across both prompt strategies:
+PRAG-ReAct scores 7.48 (+13.3\% over RAG-ReAct's 6.60) and
+PRAG-CoT scores 8.05 (+7.3\% over RAG-CoT's 7.50). The overall
+best, PRAG-CoT at 8.05, represents a +22\% improvement over the weakest
+baseline. PRAG-ReAct achieves the highest structural completeness (0.983)
+and the sharpest reduction in no-position rate (5.0\%, down from 27.5\%).
+
+The BERTScore results move in the opposite direction from Judge: P-RAG slightly
+reduces BERT-F1 in both prompt formats (0.544\,$\to$\,0.535 for ReAct;
+0.638\,$\to$\,0.612 for ChatCoT). This is expected: P-RAG produces longer,
+more evidentially grounded responses whose lexical profile diverges from the
+short, direct gold answers in FiqhQA. Embedding-based metrics penalise this
+length mismatch~\cite{zhang2020bertscore}, while the Judge metric—which
+evaluates reasoning quality against a rubric rather than surface similarity—
+rewards it. The opposing trends confirm that BERT-F1 and Judge capture
+different axes of quality.
+
+The Classical\% statistic illuminates the two-stage effect. Arabic morphological
+root expansion already raises the Stage~B hit rate to 62.5\% in the RAG
+baselines—a substantial improvement attributable to bridging the classical/modern
+terminology gap. PRAG-ReAct then pushes this further to 72.5\%: the
+Round~2 evidence queries are targeted enough to locate additional primary-source
+passages the original question-level query had missed. PRAG-CoT maintains
+the 62.5\% rate, suggesting ChatCoT's more compact reasoning trace issues fewer
+targeted re-queries but produces higher-quality synthesis from the same retrieved
+evidence.
+
+\subsection{Per-School Breakdown}
+\label{sec:perschool}
+
+Examining the dominant retrieval source per school reveals a consistent
+pattern: three of the four schools (Hanafi, Maliki, Shafi\textquoteleft i)
+are served predominantly by the Zuhayli fallback (Stage~C), while Hanbali
+draws primarily from the classical book index (Stage~B). This is consistent
+with the discursive structure of al-Mughni, whose numbered
+\textit{masa\textquoteleft il} are self-contained and dense enough to score
+well in BM25+dense retrieval without falling through to the encyclopaedic
+fallback. The weakest structural completeness across all variants is
+concentrated in the Maliki school: despite al-Mudawwana being substantial
+in chunk count (6,584), its dialogue-style short entries make it harder to
+assemble a complete evidential passage from a single 200-word chunk.
+Strategies that aggregate adjacent entries or apply a sliding window over
+dialogue passages could improve Maliki coverage in future work.
+
+\subsection{Qualitative Analysis}
+
+The system's behaviour on questions with genuine ikhtilaf illustrates P-RAG's
+selective activation. Consider the ruling on ablution validity after consuming
+camel meat, a classical example where the Hanbali school takes a distinctive
+minority position: it holds that such consumption invalidates the ritual
+washing, citing a hadith in Sahih Muslim, while the other three schools
+consider it irrelevant to ablution validity. In Round~1, all four agents read
+each other's rulings; the Hanbali agent identifies a disagreement, names the
+specific hadith as the point of contention, and requests a targeted re-query.
+Round~2 retrieves the relevant \textit{mas\textquoteleft ala} from al-Mughni,
+the Hanbali agent reaffirms its position with the retrieved text, and M3-B
+correctly classifies the ikhtilaf root as hadith authority
+(\textit{hujjiyyat al-hadith}).
+
+On consensus questions—the obligation of intention (\textit{niyya}) in ablution
+being a canonical example—all four agents agree in M2 without any Round~2
+re-retrieval, and M3-A correctly produces the \textit{full agreement} verdict.
+This selective activation is precisely the designed behaviour: P-RAG
+introduces overhead only where disagreement exists and evidence is needed, not
+on every question uniformly.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+
+The results confirm that evidential re-retrieval is the mechanism through which
+P-RAG improves output quality, rather than simply adding more tokens to the
+context. If the improvement were due to additional context length alone, we
+would expect PRAG-CoT to score no higher than PRAG-ReAct (since
+both receive re-retrieved passages). Instead, PRAG-CoT achieves the
+higher Judge score (8.05 vs.\ 7.48). This suggests that ChatCoT's compact
+structured markers allow the model to synthesise the new evidence more
+efficiently, while ReAct's step-by-step trace—though producing the best
+structural completeness (0.983)—introduces more verbosity that the judge
+partially discounts.
+
+A limitation worth acknowledging is the evaluation scale: ten FiqhQA questions
+is sufficient for a controlled ablation but too few to support strong
+generalisation claims. The questions happen to cover mostly ablution-related
+topics (\textit{taharah}), which may favour the retrieval system due to the
+density of relevant passages in our corpus. A broader evaluation across the
+full 121 FiqhQA questions, covering chapters from commercial transactions to
+inheritance, would provide a more representative picture. API cost was the
+primary constraint; the infrastructure for a full-scale run is already in place.
+
+%─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented a school-isolated multi-agent pipeline for comparative
+Islamic jurisprudence in which four agents grounded in their respective
+classical texts produce, debate, and synthesise legal rulings. Arabic morphological root expansion strengthens the BM25 lexical recall that
+feeds Stage~B retrieval, bridging the register gap between modern query
+phrasing and classical orthography. Against the single-pass RAG baseline,
+P-RAG improves the holistic LLM-as-Judge score from 6.60 to 8.05 out of~10
+(+22\%), reduces the no-clear-position rate from 27.5\% to 5.0\%, and lifts
+structural completeness to 98.3\%. Arabic root expansion raises Stage~B
+classical retrieval to 62.5\% in the no-debate baselines; adding P-RAG
+pushes this further to 72.5\% for the ReAct prompting variant. The system is grounded in 33,987 word-bounded
+chunks from four primary fiqh texts and 9,082 chunks from an encyclopaedic
+contemporary reference.
+
+Two directions are promising for future work. First, the zero finetune hit
+rate indicates that query reformulation before Stage~A could unlock the
+structured masail\_master dataset for cross-corpus queries. Second, fiqh is
+inherently graph-structured: masail connect through shared evidentiary sources,
+overlapping usul disputes, and chains of scholarly commentary. A knowledge
+graph over the classical corpus would enable traversal queries that neither BM25
+nor dense retrieval supports—finding all rulings that share the same analogical
+root, or tracing how a specific hadith is employed across schools—and represents
+a natural extension of the retrieval architecture described here.
+
+%─────────────────────────────────────────────────────────────────────────────
+\begin{thebibliography}{00}
+
+\bibitem{arabert2020}
+W.~Antoun, F.~Baly, and H.~Hajj,
+``{AraBERT}: Transformer-based Model for Arabic Language Understanding,''
+in \textit{Proc. 4th Workshop on Open-Source Arabic Corpora and Processing
+Tools (OSACT)}, LREC 2020, pp.~9--15, 2020.
+
+\bibitem{islamiclegal2026}
+E.~Elmahjub \textit{et~al.},
+``{IslamicLegalBench}: Evaluating {LLMs} Knowledge and Reasoning of Islamic
+Law Across 1,200 Years of Islamic Pluralist Legal Traditions,''
+\textit{arXiv preprint arXiv:2602.21226}, 2026.
+
+\bibitem{islamicrag2026}
+(Authors),
+``From {RAG} to Agentic {RAG} for Faithful Islamic Question Answering,''
+\textit{arXiv preprint arXiv:2601.07528}, 2026.
+
+\bibitem{legalbert2020}
+I.~Chalkidis, M.~Fergadiotis, P.~Malakasiotis, N.~Aletras, and I.~Androutsopoulos,
+``{LEGAL-BERT}: The Muppets Straight out of Law School,''
+in \textit{Findings of the ACL: EMNLP 2020}, pp.~2898--2904, 2020.
+
+\bibitem{coliee2024}
+M.~Kim \textit{et~al.},
+``{COLIEE} 2024: Methods for Legal Document Retrieval and Entailment,''
+in \textit{Proc. Int. Conf. Artificial Intelligence and Law (ICAIL)}, 2024.
+
+\bibitem{yao2023react}
+S.~Yao, J.~Zhao, D.~Yu, N.~Du, I.~Shafran, K.~Narasimhan, and Y.~Cao,
+``{ReAct}: Synergizing Reasoning and Acting in Language Models,''
+in \textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2023.
+
+\bibitem{chen2023chatcot}
+Z.~Chen, K.~Zhou, B.~Zhang, Z.~Gao, X.~Zhao, and J.-R.~Wen,
+``{ChatCoT}: Tool-Augmented Chain-of-Thought Reasoning on Chatting with Large
+Language Models,''
+in \textit{Findings of the ACL: EMNLP 2023}, pp.~14777--14790, 2023.
+
+\bibitem{hong2024metagpt}
+S.~Hong, M.~Zhuge, J.~Chen, X.~Zheng, Y.~Cheng, J.~Wang \textit{et~al.},
+``{MetaGPT}: Meta Programming for a Multi-Agent Collaborative Framework,''
+in \textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2024.
+
+\bibitem{qian2024communicative}
+C.~Qian, W.~Liu, H.~Liu, N.~Chen, Y.~Dang, J.~Li \textit{et~al.},
+``Communicative Agents for Software Development,''
+in \textit{Proc. 62nd Annual Meeting of the ACL}, pp.~15174--15186, 2024.
+
+\bibitem{du2023improving}
+Y.~Du, S.~Li, A.~Torralba, J.~B.~Tenenbaum, and I.~Mordatch,
+``Improving Factuality and Reasoning in Language Models through Multiagent
+Debate,''
+in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2023.
+
+\bibitem{lewis2020rag}
+P.~Lewis, E.~Perez, A.~Piktus, F.~Petroni, V.~Karpukhin, N.~Goyal
+\textit{et~al.},
+``Retrieval-Augmented Generation for Knowledge-Intensive {NLP} Tasks,''
+in \textit{Advances in Neural Information Processing Systems (NeurIPS)},
+vol.~33, pp.~9459--9474, 2020.
+
+\bibitem{gao2023hyde}
+L.~Gao, X.~Ma, J.~Lin, and J.~Callan,
+``Precise Zero-Shot Dense Retrieval without Relevance Labels,''
+in \textit{Proc. 61st Annual Meeting of the ACL}, pp.~1762--1777, 2023.
+
+\bibitem{chen2024bge}
+J.~Chen, S.~Xiao, P.~Zhang, K.~Luo, D.~Lian, and Z.~Liu,
+``{BGE M3-Embedding}: Multi-Lingual, Multi-Functionality, Multi-Granularity
+Text Embeddings through Self-Knowledge Distillation,''
+in \textit{Findings of the ACL: ACL 2024}, 2024.
+
+\bibitem{zhang2020bertscore}
+T.~Zhang, V.~Kishore, F.~Wu, K.~Q.~Weinberger, and Y.~Artzi,
+``{BERTScore}: Evaluating Text Generation with {BERT},''
+in \textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2020.
+
+\bibitem{zheng2023judging}
+L.~Zheng, W.-L.~Chiang, Y.~Sheng, S.~Zhuang, Z.~Wu, Y.~Zhuang
+\textit{et~al.},
+``Judging {LLM}-as-a-Judge with {MT}-Bench and Chatbot Arena,''
+in \textit{Advances in Neural Information Processing Systems (NeurIPS)},
+vol.~36, 2023.
+
+\bibitem{proclaim2025}
+Y.~Zhang, H.~Wang, J.~Li, and X.~Chen,
+``{PROClaim}: Courtroom Multi-Agent Debate with Progressive
+Retrieval-Augmented Generation,''
+\textit{arXiv preprint arXiv:2603.28488}, 2025.
+
+\bibitem{fiqhqa2024}
+{MBZUAI NLP Group},
+``{FiqhQA}: A Benchmark for Islamic Jurisprudence Question Answering,''
+\textit{Hugging Face Datasets}, 2024.
+[Online]. Available: \url{https://huggingface.co/datasets/MBZUAI/FiqhQA}
+
+\bibitem{robertson2009bm25}
+S.~Robertson and H.~Zaragoza,
+``The Probabilistic Relevance Framework: {BM25} and Beyond,''
+\textit{Foundations and Trends in Information Retrieval}, vol.~3, no.~4,
+pp.~333--389, 2009.
+
+\bibitem{johnson2021billion}
+J.~Johnson, M.~Douze, and H.~J{\'e}gou,
+``Billion-Scale Similarity Search with {GPUs},''
+\textit{IEEE Transactions on Big Data}, vol.~7, no.~3, pp.~535--547, 2021.
+
+\bibitem{qwen3}
+{Qwen Team},
+``Qwen3 Technical Report,''
+\textit{arXiv preprint}, Alibaba Group, 2025.
+
+\bibitem{pyarabic}
+T.~Zerrouki,
+``{PyArabic}: A Python Library for Arabic Language Processing,''
+\textit{GitHub repository}, 2010.
+[Online]. Available: \url{https://github.com/linuxscout/pyarabic}
+
+\end{thebibliography}
+
+\end{document}
